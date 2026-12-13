@@ -1,0 +1,13 @@
+# Take off, rise, do a slow 360 look-around, come back down, land.
+takeoff
+up 80
+speed 30
+ccw 90
+wait 1
+ccw 90
+wait 1
+ccw 90
+wait 1
+ccw 90
+down 60
+land
