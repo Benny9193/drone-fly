@@ -1,0 +1,16 @@
+# Showreel: the shots N films, in order. Edit this file, then press N (no restart needed).
+#
+#   dronie                        fly back and up, hold, return
+#   orbit  [right|left] [laps]    circle you (default: right, 1 lap; up to 5)
+#   spiral [right|left]           lap up and out, lap back down
+#   wait N                        N extra seconds of steady footage at this point
+#   pause N                       seconds of steady footage between shots (default 3)
+#   title Some text               shown at the start of the finished video
+#   end Some text                 shown at the end
+
+title My Tello showreel
+end The end
+
+dronie
+orbit right
+spiral

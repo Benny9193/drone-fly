@@ -7,12 +7,15 @@
   add --sim to any of these to use sim_tello.py instead of a real drone
 """
 import argparse
+import os
 import queue
 import sys
 import threading
 import time
 
 from tello import Tello, TelloError
+
+DEFAULT_REEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reels", "default.txt")
 
 HELP = """
   T takeoff     G land        ESC EMERGENCY (cuts motors!)   X land + quit
@@ -25,7 +28,7 @@ HELP = """
   C orbit me: right -> left -> off (keeps circling)   Z one orbit lap to the right
   U spiral shot: 1 lap rising and widening, 1 lap back down and in (U again cancels)
   Y dronie: fly back and up away from you, pause, come back (Y again cancels)
-  N showreel: dronie + orbit + spiral, recorded as one video (N again cancels)
+  N showreel: the shots in the reel file, recorded as one video (N again cancels)
 """
 
 # Shown in the camera window when H is pressed.
@@ -171,7 +174,7 @@ class Keyboard:
             return set(self._held)
 
 
-def keyboard_mode(drone, mission_steps=None, video=None):
+def keyboard_mode(drone, mission_steps=None, video=None, reel_file=DEFAULT_REEL):
     kb = Keyboard()
     if video is not None:
         video.key_list = KEY_LIST
@@ -188,7 +191,10 @@ def keyboard_mode(drone, mission_steps=None, video=None):
     reel = None
     if video is not None and video.tracker is not None:
         from showreel import Showreel
-        reel = Showreel(video, log=lambda m: print("\n" + m))
+        from titles import add_titles_in_background
+        say = lambda m: print("\n" + m)
+        reel = Showreel(video, reel_file, log=say, on_complete=lambda path, plan:
+                        add_titles_in_background(path, plan["title"], plan["end"], say))
 
     def battery():
         b = drone.state.get("bat", "")
@@ -424,11 +430,26 @@ def main():
     sub = ap.add_subparsers(dest="mode", required=True)
     k = sub.add_parser("keys", help="fly with the keyboard")
     k.add_argument("--mission", help="mission file to run with the M key")
+    k.add_argument("--reel", default=DEFAULT_REEL, help="shot list for the N key")
+    c = sub.add_parser("check-reel", help="check a showreel file without flying")
+    c.add_argument("reel")
     m = sub.add_parser("mission", help="run a mission file")
     m.add_argument("file")
     m.add_argument("--dry-run", action="store_true", help="check the file without flying")
     m.add_argument("--min-battery", type=int, default=25)
     args = ap.parse_args()
+
+    if args.mode in ("keys", "check-reel"):
+        from_user = args.mode == "check-reel" or args.reel != DEFAULT_REEL
+        if from_user or args.video:          # catch mistakes before connecting
+            from showreel import describe, load_reel
+            try:
+                plan = load_reel(args.reel)
+            except (OSError, ValueError) as exc:
+                sys.exit(str(exc))
+            if args.mode == "check-reel":
+                print(f"OK: {describe(plan)}")
+                return
 
     path = getattr(args, "mission", None) or getattr(args, "file", None)
     steps = None
@@ -468,7 +489,7 @@ def main():
 
     try:
         if args.mode == "keys":
-            keyboard_mode(drone, steps, video)
+            keyboard_mode(drone, steps, video, args.reel)
         else:
             if bat.isdigit() and int(bat) < args.min_battery:
                 sys.exit(f"battery {bat}% is below --min-battery {args.min_battery}%")

@@ -100,19 +100,44 @@ Press **V** first to record it.
 - It flies backwards without seeing what's behind it. Clear at least 4 m behind the drone, and keep the room's ceiling in mind.
 
 ### Showreel
-**N** films a dronie, one orbit lap to the right and the spiral, back to back, as one video. Take off, face the drone and press N.
-- It turns on follow, starts recording once it has locked onto you, and stops recording at the end. There are 3 s of steady footage between shots.
-- It takes about 2.5 minutes. It needs 40% battery to start and stops below 25%.
+**N** films the shots listed in `reels/default.txt` as one video: a dronie, an orbit lap and a spiral.
+Take off, face the drone and press N.
+- It turns on follow, starts recording once it has locked onto you, and stops recording at the end.
+- The default takes about 2.5 minutes. It needs 40% battery to start and stops below 25%.
 - **N** again cancels, as does any other flight key (move, flip, shot, G, Esc or X). The recording so far is saved.
   C, Z, U, Y and O only cancel; press again to use them.
 - It also cancels if it can't find you after a search, or a shot takes too long.
-- If you were already recording, it leaves your recording running.
-- The recording has no on-screen text. You need the space for all three shots: at least 3 m all round, 4 m behind the drone for the dronie, and ceiling height.
+- If you were already recording, it leaves your recording running and adds no titles.
+- The default shots need at least 3 m all round, 4 m behind the drone for the dronie, and ceiling height.
+
+#### Choosing the shots
+Edit `reels/default.txt`, or make another file and start with `--reel reels/quick.txt`.
+The file is re-read each time you press N. To check it without flying: `python fly.py check-reel reels/quick.txt`.
+
+| Line | Meaning |
+|---|---|
+| `dronie` | fly back and up, hold, return |
+| `orbit [right\|left] [laps]` | circle you (default right, 1 lap, up to 5) |
+| `spiral [right\|left]` | one lap up and out, one lap back down |
+| `wait N` | N extra seconds of steady footage at that point |
+| `pause N` | seconds of steady footage between shots (default 3) |
+| `title Text` / `end Text` | text at the start / end of the finished video |
+
+#### Titles and fades
+When a showreel finishes, ffmpeg makes `captures/video_..._titled.mp4` with a fade in, the titles and a fade out.
+The plain recording is kept. It runs in the background (about 25 s for a full reel), and quitting waits for it.
+A cancelled reel gets no titles. To add them to any video yourself:
+```
+python titles.py captures/video_20261213_090000.mp4 --title "My flight" --end "The end"
+```
+This needs `ffmpeg` on the PATH (already installed on this PC).
 
 Simulator: `python sim_tello.py --walk` adds a person who walks a 1.5 m circle. Then run
 `python fly.py --sim --video keys`, press T, then O. Without `--walk`, the person stands still 2.5 m ahead.
 
 ## Keys
+Press **H** to show this list in the camera window (it is never recorded).
+
 | Key | Action |
 |---|---|
 | T / G | take off / land |

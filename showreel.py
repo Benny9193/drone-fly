@@ -1,4 +1,4 @@
-"""One-key showreel: dronie, one orbit lap, spiral - all in one recording.
+"""One-key showreel: a list of shots from a text file, all in one recording.
 
 Sits on top of tracker.FaceTracker: call step() once per control tick, after
 tracker.follow_step(). Cancel with cancel(); the drone then just keeps following.
@@ -10,16 +10,80 @@ MIN_BATTERY_RUN = 25     # % - abandon the reel below this
 PAUSE_S = 3.0            # steady follow footage before, between and after the shots
 LOCK_TIMEOUT = 30.0      # s to lock onto a face at the start
 
-# name, how to start it, follow_state that means it finished, max seconds
-SHOTS = (
-    ("dronie", lambda t: t.start_dronie(), "dronie done", 90),
-    ("orbit", lambda t: t.set_orbit(1, laps=1), "orbit done", 120),
-    ("spiral", lambda t: t.set_orbit(1, spiral=True), "spiral done", 220),
-)
+MAX_LAPS, MAX_SECONDS = 5, 60
+DIRECTIONS = {"right": 1, "left": -1}
+
+
+def load_reel(path):
+    """Parse a reel file (see reels/default.txt). Raises ValueError listing every bad line."""
+    plan = {"title": "", "end": "", "pause": PAUSE_S, "shots": [], "tail": 0.0}
+    problems, wait = [], 0.0
+    with open(path, encoding="utf-8-sig") as fh:
+        for num, raw in enumerate(fh, 1):
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            word, _, rest = line.partition(" ")
+            word, args = word.lower(), rest.lower().split()
+            try:
+                if word in ("title", "end"):
+                    plan[word] = rest.strip()
+                    continue
+                if word in ("wait", "pause"):
+                    secs = float(args[0])
+                    if len(args) != 1 or not 0 <= secs <= MAX_SECONDS:
+                        raise ValueError
+                    if word == "wait":
+                        wait += secs
+                    else:
+                        plan["pause"] = secs
+                    continue
+                direction, laps = 1, 1
+                if word in ("orbit", "spiral") and args and args[0] in DIRECTIONS:
+                    direction = DIRECTIONS[args.pop(0)]
+                if word == "orbit" and args:
+                    laps = int(args.pop(0))
+                if word not in ("dronie", "orbit", "spiral"):
+                    problems.append(f"line {num}: unknown command '{word}'")
+                    continue
+                if args or not 1 <= laps <= MAX_LAPS:
+                    raise ValueError
+                plan["shots"].append({"name": word, "dir": direction, "laps": laps,
+                                      "wait": wait})
+                wait = 0.0
+            except (ValueError, IndexError):
+                problems.append(f"line {num}: can't understand '{line}'")
+    plan["tail"] = wait
+    if not plan["shots"] and not problems:
+        problems.append("no shots listed (dronie, orbit or spiral)")
+    if problems:
+        raise ValueError(f"{path} has errors:\n  " + "\n  ".join(problems))
+    return plan
+
+
+def describe(plan):
+    side = {1: "right", -1: "left"}
+    return ", ".join(s["name"] if s["name"] == "dronie" else
+                     f"{s['name']} {side[s['dir']]}" + (f" x{s['laps']}" if s["laps"] > 1 else "")
+                     for s in plan["shots"])
+
+
+def _begin(tracker, shot):
+    """Start a shot. Returns (follow_state that means finished, time limit in seconds)."""
+    if shot["name"] == "dronie":
+        tracker.start_dronie()
+        return "dronie done", 90
+    if shot["name"] == "orbit":
+        tracker.set_orbit(shot["dir"], laps=shot["laps"])
+        return "orbit done", 120 * shot["laps"]
+    tracker.set_orbit(shot["dir"], spiral=True)
+    return "spiral done", 220
 
 
 class Showreel:
-    def __init__(self, video, log=print):
+    def __init__(self, video, path, log=print, on_complete=None):
+        self.path = path                         # reel file, re-read at every start
+        self.on_complete = on_complete           # called with (video_path, plan)
         self.video = video
         self.log = log
         self.active = False
@@ -29,16 +93,21 @@ class Showreel:
         if battery is not None and battery < MIN_BATTERY_START:
             self.log(f"showreel needs at least {MIN_BATTERY_START}% battery (now {battery}%)")
             return False
+        try:
+            self.plan = load_reel(self.path)
+        except (OSError, ValueError) as exc:
+            self.log(str(exc))
+            return False
         self.video.follow = True
         self.video.tracker.set_orbit(0)          # clear any shot already running
         self.active = True
         self.index = 0
-        self.stage = "lock"                      # lock -> (pause -> shot) x3 -> outro
+        self.stage = "lock"                      # lock -> (pause -> shot)... -> outro
         self.since = time.time()
         self.waited = 0.0
         self.last = None
         self.our_recording = None
-        self.log("showreel: waiting to lock onto your face...")
+        self.log(f"showreel: {describe(self.plan)} - waiting to lock onto your face...")
         return True
 
     def cancel(self, reason):
@@ -75,34 +144,43 @@ class Showreel:
         elif self.stage in ("pause", "outro"):
             if tr.follow_state == "tracking":    # only count steady, locked-on time
                 self.waited += dt
-            if self.waited >= PAUSE_S:
+            shots = self.plan["shots"]
+            extra = self.plan["tail"] if self.stage == "outro" else shots[self.index]["wait"]
+            if self.waited >= self.plan["pause"] + extra:
                 if self.stage == "outro":
                     self.active = False
-                    self._end_recording()
+                    recording = self.our_recording
+                    finished = self._end_recording()
                     self.video.banner = ""
                     self.log("showreel complete")
+                    if finished and self.on_complete:
+                        self.on_complete(recording, self.plan)
                     return
-                name, begin, _, _ = SHOTS[self.index]
-                begin(tr)
-                self.log(f"showreel: {name} ({self.index + 1}/{len(SHOTS)})")
+                self.done_state, self.limit = _begin(tr, shots[self.index])
+                self.log(f"showreel: {shots[self.index]['name']} "
+                         f"({self.index + 1}/{len(shots)})")
                 self._go("shot", now)
         else:
-            name, _, done, limit = SHOTS[self.index]
-            if tr.follow_state == done:
+            name = self.plan["shots"][self.index]["name"]
+            if tr.follow_state == self.done_state:
                 self.index += 1
-                self._go("pause" if self.index < len(SHOTS) else "outro", now)
-            elif tr.follow_state == "dronie timeout" or now - self.since > limit:
+                self._go("pause" if self.index < len(self.plan["shots"]) else "outro", now)
+            elif tr.follow_state == "dronie timeout" or now - self.since > self.limit:
                 return self.cancel(f"the {name} took too long")
 
-        part = SHOTS[min(self.index, len(SHOTS) - 1)][0]
+        shots = self.plan["shots"]
+        part = shots[min(self.index, len(shots) - 1)]["name"]
         self.video.banner = ("SHOWREEL  " + {"lock": "locking on", "outro": "finishing"}.get(
-            self.stage, f"{self.index + 1}/{len(SHOTS)} {part}"))
+            self.stage, f"{self.index + 1}/{len(shots)} {part}"))
 
     def _go(self, stage, now):
         self.stage, self.since, self.waited = stage, now, 0.0
 
     def _end_recording(self):
-        if (self.our_recording and self.video.writer is not None
-                and self.video.rec_path == self.our_recording):
+        """Stop the recording if it is still the one we started. Returns True if so."""
+        ours = bool(self.our_recording and self.video.writer is not None
+                    and self.video.rec_path == self.our_recording)
+        if ours:
             self.video.toggle_recording()
         self.our_recording = None
+        return ours
