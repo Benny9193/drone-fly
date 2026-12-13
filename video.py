@@ -162,6 +162,8 @@ class VideoWindow:
         self.rec_start = 0.0
         self.rec_frames = 0
         self.banner = ""             # extra status line (used by the showreel)
+        self.key_list = []           # (key, description) rows, shown when show_keys
+        self.show_keys = False
         self.last_frame = None
         self.flash_until = 0.0
         self.tracker = None          # set to a tracker.FaceTracker to run face detection
@@ -264,6 +266,13 @@ class VideoWindow:
         if bat.isdigit() and int(bat) < 20 and int(time.time() * 2) % 2:
             cv2.putText(img, "LOW BATTERY", (w - 230, 40), cv2.FONT_HERSHEY_SIMPLEX,
                         1, (0, 0, 255), 3)
+        if self.key_list:
+            if self.show_keys:
+                self._draw_keys(img)
+            else:
+                cv2.putText(img, "H = keys", (w - 105, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4)
+                cv2.putText(img, "H = keys", (w - 105, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                            (255, 255, 255), 1)
         if self.banner:
             cv2.putText(img, self.banner, (10, 105), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 5)
             cv2.putText(img, self.banner, (10, 105), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
@@ -272,6 +281,20 @@ class VideoWindow:
             cv2.putText(img, "REC", (42, 33), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
         if time.time() < self.flash_until:
             cv2.rectangle(img, (0, 0), (w - 1, h - 1), (255, 255, 255), 12)
+
+    def _draw_keys(self, img):
+        """Semi-transparent two-column key list. Only on screen, never in recordings."""
+        h, w = img.shape[:2]
+        rows = (len(self.key_list) + 1) // 2
+        x0, y0, x1 = 20, 130, w - 20
+        y1 = min(h - 50, y0 + rows * 34 + 20)
+        panel = img[y0:y1, x0:x1]
+        panel[:] = (panel * 0.25).astype(panel.dtype)
+        for i, (key, text) in enumerate(self.key_list):
+            x = x0 + 15 + (i // rows) * (x1 - x0) // 2
+            y = y0 + 35 + (i % rows) * 34
+            cv2.putText(img, key, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 220, 255), 2)
+            cv2.putText(img, text, (x + 130, y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
 
     def close(self):
         if self.writer is not None:

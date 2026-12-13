@@ -28,6 +28,19 @@ HELP = """
   N showreel: dronie + orbit + spiral, recorded as one video (N again cancels)
 """
 
+# Shown in the camera window when H is pressed.
+KEY_LIST = [
+    ("T / G", "take off / land"), ("ESC", "EMERGENCY motor cut"), ("X", "land and quit"),
+    ("W S A D", "forward back left right"), ("R / F", "up / down"), ("Q / E", "turn left / right"),
+    ("1 2 3", "speed"), ("I J K L", "flips"), ("B", "battery (console)"),
+    ("M", "run mission"),
+    ("O", "follow me on/off"), ("[ / ]", "closer / farther"), ("C", "orbit right/left/off"),
+    ("Z", "one orbit lap"), ("U", "spiral"), ("Y", "dronie"), ("N", "showreel"),
+    ("P / V", "photo / record"), ("H", "hide this list"),
+]
+MISSION_KEY_LIST = [("ESC", "EMERGENCY motor cut"), ("G", "stop mission and land"),
+                    ("P / V", "photo / record"), ("H", "hide this list")]
+
 MOVE_KEYS = {  # key -> (axis index in rc(lr, fb, ud, yaw), direction)
     "a": (0, -1), "d": (0, 1), "w": (1, 1), "s": (1, -1),
     "r": (2, 1), "f": (2, -1), "q": (3, -1), "e": (3, 1),
@@ -160,6 +173,8 @@ class Keyboard:
 
 def keyboard_mode(drone, mission_steps=None, video=None):
     kb = Keyboard()
+    if video is not None:
+        video.key_list = KEY_LIST
     print(f"keyboard backend: {kb.backend}"
           + ("  (pip install pynput for smoother control)" if kb.backend == "msvcrt" else
              "  (note: pynput reads keys from ALL windows)"))
@@ -310,7 +325,10 @@ def keyboard_mode(drone, mission_steps=None, video=None):
                 elif key == "b":
                     print(f"\nbattery {drone.battery()}%")
                 elif key == "h":
-                    print(HELP)
+                    if video is not None:
+                        video.show_keys = not video.show_keys
+                    if video is None or video.show_keys:
+                        print(HELP)
                 elif key == "m":
                     if not mission_steps:
                         print("\nno mission loaded (use --mission FILE)")
@@ -475,8 +493,11 @@ def mission_with_video(drone, steps, video):
     t = threading.Thread(target=lambda: result.setdefault(
         "ok", run_mission(drone, steps, abort.is_set)), daemon=True)
     t.start()
+    video.key_list = MISSION_KEY_LIST
     while t.is_alive():
         key = video.update()
+        if key == "h":
+            video.show_keys = not video.show_keys
         if key == "esc":
             abort.set()
             drone.emergency()
